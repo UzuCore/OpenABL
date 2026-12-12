@@ -27,6 +27,7 @@
 #include <Library/UpdateCmdLine.h>
 #include <Library/UpdateDeviceTree.h>
 #include <Library/VerifiedBoot.h>
+#include <FastbootLib/FastbootCmds.h>
 #include <FastbootLib/FastbootMain.h>
 #include <Protocol/FirmwareVolume2.h>
 #include <Protocol/LoadedImage.h>
@@ -168,6 +169,10 @@ HostDoAction (IN OPENABL_MENU_HOST_PROTOCOL *This, IN UINT32 Action)
 {
   EFI_STATUS Status;
 
+  /* The menu polls this one, so it isn't logged. */
+  if (Action == OPENABL_MENU_ACTION_REFRESH_FLASHED) {
+    return mMainRun && mFastbootUp ? FastbootRefreshWritten () : EFI_NOT_FOUND;
+  }
   DEBUG ((EFI_D_ERROR, "OpenAblMenu: action %u\n", Action));
   switch (Action) {
   case OPENABL_MENU_ACTION_START:
@@ -198,6 +203,8 @@ HostDoAction (IN OPENABL_MENU_HOST_PROTOCOL *This, IN UINT32 Action)
     return EFI_UNSUPPORTED;
   }
   switch (Action) {
+  case OPENABL_MENU_ACTION_FLASH_STATUS:
+    return mFastbootUp && FastbootFlashBusy () ? EFI_NOT_READY : EFI_SUCCESS;
   case OPENABL_MENU_ACTION_FASTBOOT_START:
     /* Delete enters fastboot like Volume Down. */
     if (mKey == SCAN_DELETE) {
@@ -235,6 +242,24 @@ HostDoAction (IN OPENABL_MENU_HOST_PROTOCOL *This, IN UINT32 Action)
   case OPENABL_MENU_ACTION_CHARGER_SCREEN_OFF:
     return EnableChargingScreen (Action ==
                                  OPENABL_MENU_ACTION_CHARGER_SCREEN_ON);
+  case OPENABL_MENU_ACTION_BATTERY_OK: {
+    UINT32 Voltage = 0;
+    VOID *ChargerEx = NULL;
+    BOOLEAN Ok;
+
+    /* TargetBatterySocOk says yes without ChargerEx (SM6115 has no PMI632
+     * for it), so say the battery can't be checked instead. */
+    if (gBS->LocateProtocol (&gChargerExProtocolGuid, NULL, &ChargerEx) ==
+        EFI_NOT_FOUND) {
+      DEBUG ((EFI_D_ERROR, "OpenAblMenu: no ChargerEx, battery unknown\n"));
+      return EFI_UNSUPPORTED;
+    }
+    Ok = TargetBatterySocOk (&Voltage);
+
+    DEBUG ((EFI_D_ERROR, "OpenAblMenu: battery %u mV, %a to flash\n", Voltage,
+            Ok ? "enough" : "not enough"));
+    return Ok ? EFI_SUCCESS : EFI_NOT_READY;
+  }
   case OPENABL_MENU_ACTION_GADGET_PAUSE:
   case OPENABL_MENU_ACTION_GADGET_RESUME:
     return !mFastbootUp
@@ -471,4 +496,34 @@ OpenAblAndroidParam (IN UINTN Index, OUT CONST CHAR8 **Key,
     }
   }
   return FALSE;
+}
+
+EFI_STATUS
+OpenAblLogRead (OUT CHAR8 **Log, OUT UINTN *Size)
+{
+  OPENABL_STORAGE_PROTOCOL *Storage;
+  UINTN                     Held = 0;
+  UINT8                    *Buffer;
+
+  if ((Log == NULL) || (Size == NULL)) {
+    return EFI_INVALID_PARAMETER;
+  }
+  *Log = NULL;
+  *Size = 0;
+  Storage = LoadedProgram ();
+  if ((Storage == NULL) || (Storage->LogRead == NULL)) {
+    return EFI_NOT_FOUND;
+  }
+  Storage->LogRead (Storage, NULL, &Held);
+  if (Held == 0) {
+    return EFI_NOT_FOUND;
+  }
+  Buffer = AllocatePool (Held);
+  if (Buffer == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+  Storage->LogRead (Storage, Buffer, &Held);
+  *Log = (CHAR8 *)Buffer;
+  *Size = Held;
+  return EFI_SUCCESS;
 }

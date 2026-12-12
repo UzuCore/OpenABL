@@ -151,6 +151,7 @@ CONST LANG_STRINGS gLangEn = {
   .ModelScanFailed     = "Couldn't look for device models",
   .AblActionFailed     = "The ABL couldn't do that",
   .PowerOffFailed      = "Couldn't power off",
+  .FlashInProgress     = "Flash in progress",
   .RestartingRecovery  = "Restarting into recovery",
   .CfwRemoved         = "Linux is removed. Recovery wipes Android's data next.",
   .WipeInRecovery     = "Linux is removed. Choose Factory reset in recovery to "
@@ -158,6 +159,15 @@ CONST LANG_STRINGS gLangEn = {
   .UninstallFailed    = "Uninstall failed",
   .Uninstalling       = "Uninstalling CFW",
   .DontTurnOff        = "Don't turn off the device.",
+  .UpdatingOpenAbl    = "Updating OpenABL to {}",
+  .UpdatedOpenAbl     = "OpenABL updated to {}",
+  .UpdateRestarting   = "Restarting",
+  .UpdateFailed       = "OpenABL update failed",
+  .UpdateCopyAgain    = "Copy the update files again to try again.",
+  .UpdateNotWritten   = "The update couldn't be installed.",
+  .UpdateTooLarge     = "The update is too large for this device.",
+  .UpdateWrongDevice  = "The update isn't for this device.",
+  .UpdateDamaged      = "The update files are damaged.",
   .UninstallNotFound  = "Linux is no longer on internal storage.",
   .UninstallUntrusted = "The partition table can't be trusted, so nothing "
                         "was changed.",
@@ -174,4 +184,20 @@ CONST LANG_STRINGS gLangEn = {
   .EntryUki         = "Unified kernel image",
   .InternalStorage  = "Internal storage",
   .RemovableStorage = "Removable storage",
+
+  // USB storage
+  .UsbStorage           = "USB storage",
+  .UsbStorageTitle      = "Sharing over USB",
+  .UsbStorageWaiting    = "Connect a USB cable to a computer.",
+  .UsbStorageConnected  = "Connected. Eject it on the computer before you "
+                          "stop.",
+  .UsbStorageEjected    = "Ejected. It's safe to stop.",
+  .UsbStorageHint       = "Windows can't read Linux or Android file systems. "
+                          "Don't format the drive if it asks.",
+  .UsbStorageStop       = "Press any key to stop",
+  .UsbStorageNotEjected = "The computer hasn't ejected it. Press again to stop "
+                          "anyway.",
+  .UsbStorageStopped    = "USB storage stopped",
+  .UsbStorageFailed     = "USB storage couldn't start",
+  .UsbStorageChoose     = "Pick the drive the computer sees.",
 };

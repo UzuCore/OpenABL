@@ -155,12 +155,22 @@ typedef struct _LANG_STRINGS {
   CONST CHAR8 *ModelScanFailed;
   CONST CHAR8 *AblActionFailed;
   CONST CHAR8 *PowerOffFailed;
+  CONST CHAR8 *FlashInProgress;
   CONST CHAR8 *RestartingRecovery;
   CONST CHAR8 *CfwRemoved;
   CONST CHAR8 *WipeInRecovery;
   CONST CHAR8 *UninstallFailed;
   CONST CHAR8 *Uninstalling;
   CONST CHAR8 *DontTurnOff;
+  CONST CHAR8 *UpdatingOpenAbl; // {} is the version being installed
+  CONST CHAR8 *UpdatedOpenAbl; // {} is the version just installed
+  CONST CHAR8 *UpdateRestarting;
+  CONST CHAR8 *UpdateFailed;
+  CONST CHAR8 *UpdateCopyAgain; // the staged files were removed
+  CONST CHAR8 *UpdateNotWritten; // why it failed: anything else
+  CONST CHAR8 *UpdateTooLarge;
+  CONST CHAR8 *UpdateWrongDevice; // another chipset, MBN version or signature
+  CONST CHAR8 *UpdateDamaged; // SHA-256 or no .sha256
   CONST CHAR8 *UninstallNotFound;
   CONST CHAR8 *UninstallUntrusted;
   CONST CHAR8 *UninstallWriteFailed;
@@ -175,6 +185,17 @@ typedef struct _LANG_STRINGS {
   CONST CHAR8 *EntryUki;
   CONST CHAR8 *InternalStorage;
   CONST CHAR8 *RemovableStorage;
+  CONST CHAR8 *UsbStorage;
+  CONST CHAR8 *UsbStorageTitle;
+  CONST CHAR8 *UsbStorageWaiting;
+  CONST CHAR8 *UsbStorageConnected;
+  CONST CHAR8 *UsbStorageEjected;
+  CONST CHAR8 *UsbStorageHint;
+  CONST CHAR8 *UsbStorageStop;
+  CONST CHAR8 *UsbStorageNotEjected;
+  CONST CHAR8 *UsbStorageStopped;
+  CONST CHAR8 *UsbStorageFailed;
+  CONST CHAR8 *UsbStorageChoose; // above the drives to share
 } LANG_STRINGS;
 
 #define LANG_TABLE_DECL(Id, Symbol) extern CONST LANG_STRINGS gLang##Symbol;

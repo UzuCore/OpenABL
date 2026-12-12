@@ -141,6 +141,7 @@ CONST LANG_STRINGS gLangRu = {
   .ModelScanFailed       = "Ошибка поиска моделей устройств",
   .AblActionFailed       = "ABL не смог выполнить это действие",
   .PowerOffFailed        = "Не удалось выключить устройство",
+  .FlashInProgress       = "Идёт запись образа",
   .RestartingRecovery    = "Перезагрузка в режим восстановления",
   .CfwRemoved            = "Linux удалён. Далее режим восстановления очистит данные Android.",
   .WipeInRecovery        = "Linux удалён. Выберите сброс настроек (Factory reset) в режиме "
@@ -148,6 +149,15 @@ CONST LANG_STRINGS gLangRu = {
   .UninstallFailed       = "Ошибка удаления",
   .Uninstalling          = "Удаление CFW",
   .DontTurnOff           = "Не выключайте устройство.",
+  .UpdatingOpenAbl       = "Обновление OpenABL до {}",
+  .UpdatedOpenAbl        = "OpenABL обновлён до {}",
+  .UpdateRestarting      = "Перезапуск",
+  .UpdateFailed          = "Не удалось обновить OpenABL",
+  .UpdateCopyAgain       = "Чтобы повторить попытку, скопируйте файлы обновления ещё раз.",
+  .UpdateNotWritten      = "Не удалось установить обновление.",
+  .UpdateTooLarge        = "Обновление слишком велико для этого устройства.",
+  .UpdateWrongDevice     = "Это обновление не для этого устройства.",
+  .UpdateDamaged         = "Файлы обновления повреждены.",
   .UninstallNotFound     = "Linux больше не установлен во внутренней памяти.",
   .UninstallUntrusted    = "Таблице разделов нельзя доверять, поэтому ничего не было изменено.",
   .UninstallWriteFailed  = "Ошибка записи таблицы разделов ({}).",
@@ -164,4 +174,20 @@ CONST LANG_STRINGS gLangRu = {
   .EntryUki              = "Единый образ ядра (UKI)",
   .InternalStorage       = "Внутренняя память",
   .RemovableStorage      = "Внешний носитель",
+
+  // USB storage
+  .UsbStorage           = "USB-накопитель",
+  .UsbStorageTitle      = "Доступ по USB",
+  .UsbStorageWaiting    = "Подключите USB-кабель к ПК.",
+  .UsbStorageConnected  = "Подключено. Перед остановкой извлеките накопитель "
+                          "на ПК.",
+  .UsbStorageEjected    = "Извлечено. Можно безопасно остановить.",
+  .UsbStorageHint       = "Windows не читает файловые системы Linux и Android. "
+                          "Не форматируйте диск, если система предложит.",
+  .UsbStorageStop       = "Нажмите любую кнопку для остановки",
+  .UsbStorageNotEjected = "ПК ещё не извлёк накопитель. Нажмите ещё раз, чтобы "
+                          "всё равно остановить.",
+  .UsbStorageStopped    = "USB-накопитель остановлен",
+  .UsbStorageFailed     = "Не удалось запустить USB-накопитель",
+  .UsbStorageChoose     = "Выберите диск, который увидит ПК.",
 };

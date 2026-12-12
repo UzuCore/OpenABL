@@ -140,6 +140,7 @@ CONST LANG_STRINGS gLangZhHans = {
   .ModelScanFailed     = "无法查找设备型号",
   .AblActionFailed     = "ABL 无法执行该操作",
   .PowerOffFailed      = "无法关机",
+  .FlashInProgress     = "正在刷写镜像",
   .RestartingRecovery  = "正在重启进入 Recovery 模式",
   .CfwRemoved = "已卸载 Linux。接下来将通过 Recovery 模式清除 Android 的数据。",
   .WipeInRecovery       = "已卸载 Linux。请在 Recovery 模式中选择恢复出厂设置，"
@@ -147,6 +148,15 @@ CONST LANG_STRINGS gLangZhHans = {
   .UninstallFailed      = "卸载失败",
   .Uninstalling         = "正在卸载 CFW",
   .DontTurnOff          = "请勿关闭设备。",
+  .UpdatingOpenAbl      = "正在将 OpenABL 更新到 {}",
+  .UpdatedOpenAbl       = "OpenABL 已更新到 {}",
+  .UpdateRestarting     = "正在重启",
+  .UpdateFailed         = "OpenABL 更新失败",
+  .UpdateCopyAgain      = "请重新复制更新文件后再试。",
+  .UpdateNotWritten     = "无法安装更新。",
+  .UpdateTooLarge       = "更新文件对此设备来说太大。",
+  .UpdateWrongDevice    = "此更新不适用于此设备。",
+  .UpdateDamaged        = "更新文件已损坏。",
   .UninstallNotFound    = "内部存储中已没有 Linux。",
   .UninstallUntrusted   = "分区表不可信，因此未做任何更改。",
   .UninstallWriteFailed = "写入分区表失败（{}）。",
@@ -162,4 +172,18 @@ CONST LANG_STRINGS gLangZhHans = {
   .EntryUki         = "统一内核镜像（UKI）",
   .InternalStorage  = "内部存储",
   .RemovableStorage = "外置存储",
+
+  // USB storage
+  .UsbStorage           = "USB 存储",
+  .UsbStorageTitle      = "正在通过 USB 共享",
+  .UsbStorageWaiting    = "请用 USB 线连接电脑。",
+  .UsbStorageConnected  = "已连接。停止前请先在电脑上弹出。",
+  .UsbStorageEjected    = "已弹出，可以安全停止。",
+  .UsbStorageHint       = "Windows 无法读取 Linux 或 Android 文件系统。"
+                          "如果提示格式化，请勿格式化。",
+  .UsbStorageStop       = "按任意键停止",
+  .UsbStorageNotEjected = "电脑尚未弹出。再按一次仍将停止。",
+  .UsbStorageStopped    = "USB 存储已停止",
+  .UsbStorageFailed     = "无法启动 USB 存储",
+  .UsbStorageChoose     = "选择电脑看到的驱动器。",
 };

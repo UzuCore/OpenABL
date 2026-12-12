@@ -15,8 +15,8 @@ in its firmware volume and starts it instead of its own fastboot menu.
 
 The main menu and the boot entries, rendered by the simulator (`make sim`).
 
-Supported chipsets: SDM845, SM4450, SM6115, SM6450, SM7675, SM8250, SM8475,
-SM8550, SM8650 and SM8750.
+Supported chipsets: Q7790, SDM845, SM4450, SM6115, SM6450, SM7675, SM8250,
+SM8475, SM8550, SM8650 and SM8750.
 
 ## Using it
 
@@ -61,7 +61,8 @@ volume buttons*) and Power selects.
 | Custom boot logo | Replaces the manufacturer's logo at boot with the pictures in a `\logo` folder (see below), or the OpenABL wordmark if there are none. Off by default. |
 | Device model | Selects the devicetree Linux boots with, from the `.dtb` files in `\boot\grub`, `\dtbs`, `\dtbs\qcom`, `\dtb` or `\dtb\qcom`, or the `.dtb` and `.dtbauto` sections of UKIs in `\EFI\Linux`, on the boot source's drives. A boot entry's own devicetree takes precedence. *Firmware default* uses the firmware's own. |
 | Developer options | Hidden until unlocked by selecting *Bootloader* in *Device info* seven times. Opens a list of developer switches, all off by default: *Live USB host* (start USB host without a restart, where supported), *Park display* and *Panel lines off* (switch the display, or also its backlight and supplies, off at hand-over), *Boot log on screen* (show the boot's steps on screen and leave them there when the image starts), *SD card diagnostics* (log the SD slot's state around the SD card fixes), and *Reset OpenABL settings*, which deletes every setting OpenABL saved in misc, the device model too, and restarts into the bootloader with the defaults, without asking. |
-| Log | Shows the ABL's and the menu's log. |
+| USB storage | Shares internal storage's userdata partition, or the whole SD card, with a computer over USB, as a drive, until a key is pressed. With both there, a list asks which. With the developer options on, the list also offers each LUN of internal storage, whole: writing to one can leave the device unable to boot. Fastboot is off meanwhile. Eject the drive on the computer before stopping; a key pressed before that only warns, and a second one stops anyway. When userdata holds a disk image with a 512-byte GPT, the computer sees 512-byte sectors and finds the image's partitions; otherwise it sees userdata's file system as it is. Windows can't read Linux's or Android's file systems and offers to format the drive, which would erase it. Shown when fastboot runs and userdata or an SD card is found. |
+| Log | Shows the ABL's and the menu's log. `fastboot oem log` prints the same log on the computer. |
 | Device info | Shows the chip, platform, PMICs, memory, storage, panel and firmware versions. |
 | Uninstall CFW | Removes a Linux install from internal storage, after a confirmation. Shown only when one is installed. |
 | Power off | Shuts down. |
@@ -121,7 +122,9 @@ the entries. A `LoaderEntryOneShot` entry boots at once.
   `qcom_scm`'s allowlist; the kernel patch in `Linux/` adds OpenABL's
   chipsets.
 - Linux finds the ABL's version in the ESRT:
-  `/sys/firmware/efi/esrt/entries/entry0/fw_version` (major << 16 | minor).
+  `/sys/firmware/efi/esrt/entries/entry0/fw_version` (major << 16 | minor),
+  and the last update's result in `last_attempt_version` and
+  `last_attempt_status`.
 - An `EFI_RT_PROPERTIES_TABLE` tells Linux which runtime services XBL
   lacks: `SetVirtualAddressMap` on SDM845, all of them on SM6115.
 - The display: a `splash_region` (or `cont_splash_region`) in the kernel's
@@ -163,7 +166,6 @@ it.
 
 | Option | |
 |---|---|
-| `--no-standard-boot` | Leave out standard boot (Linux then boots only from the default boot file) |
 | `--clean` | Build each chipset from scratch |
 
 The first build downloads Qualcomm's ABL source (tianocore edk2 from
@@ -174,10 +176,10 @@ chipset takes about ten minutes; later builds only recompile what changed.
 
 To build only the menu program (`build/menu/openabl-menu.efi`) with your own
 clang and lld-link, fetch the sources with `Scripts/fetch.sh` and run make.
-`FEATURES` selects the options (see the Makefile):
+`FEATURES` adds chip-specific options (see the Makefile):
 
 ```bash
-make FEATURES=standard-boot,card-logo
+make FEATURES=park-display
 ```
 
 **Languages:** the menu's strings live in `Ui/Lang/`, one file per language
@@ -187,6 +189,10 @@ order, with Korean last. To add a language, copy `Ui/Lang/En.c` to a new file,
 translate it, and add its symbol to that list. Strings left out show in English.
 The simulator's `--lang` accepts a symbol (`En`, `Es`, `Fr`, `Ru`, `Uk`, `Ja`,
 `ZhHans`, `Ko`).
+
+**Tests:** `make test` builds and runs host tests for the firmware update
+checks (`Core/Sha2`, `Core/AblImage`, `Core/FwUpdate`) on synthetic signed
+images. It needs only a C compiler.
 
 GitHub Actions (`.github/workflows/build.yml`) builds every chipset when a
 `v*` tag is pushed and uploads the images to that tag's release, with
@@ -198,31 +204,65 @@ archive for an existing release. CI keeps the sources it fetches in the
 `sources` pre-release and fetches them again only after a pin in
 `Scripts/fetch.sh` changes.
 
+## Firmware updates
+
+OpenABL can update itself, without fastboot. From Linux:
+
+```bash
+openabl-update abl_signed-SM8550.elf
+```
+
+`Linux/openabl-update` copies the image and its `.sha256` to
+`\openabl\update\` on the ESP. Without Linux, copy them there yourself,
+on any drive the boot source allows, such as the SD card. The image can
+have any name ending in `.elf`; its checksum file is the same name plus
+`.sha256`, holding a `sha256sum` line.
+
+OpenABL looks for an update on every boot into Linux or Android, but not
+on a boot into recovery or the charger screen. It checks
+it against the ABL in the active slot. XBL won't fall back to the other
+slot, so the image is only written if:
+
+- its SHA-256 matches the `.sha256`
+- its segment hashes check out and it fits in `abl`
+- the ELF type, MBN version, software id and kind of signature match the
+  installed ABL. Any version or chipset's build can be installed, older
+  ones too.
+- the battery is charged enough to flash. `openabl-update` also wants
+  30% (15% while charging) before it stages an image. On chips whose
+  firmware can't read the battery (SM6115) that's the only check.
+
+While it writes, the screen says which version is being installed and not
+to turn the device off. The inactive slot is written first, then the active
+one, each read back and retried up to three times, then the device
+restarts. A slot that still fails gets the old image back. If the battery
+is too low the update stays staged for the next boot.
+
+If the update is refused or a write fails, the staged files are removed and
+the screen says the update failed and that the files need to be copied
+again (run `openabl-update` again) to retry. Linux then boots as usual.
+
+To see how it went:
+
+```bash
+openabl-update --status
+```
+
+This reads the ESRT's `last_attempt_status`: 0 success, 2 too large, 4
+wrong image, 5 bad SHA-256, 7 battery low, 1 anything else (see the log).
+
+Only images with the image tag can be installed this way, so the first one
+has to be flashed with fastboot.
+
 ## Future direction
 
-**Firmware updates.** XBL starts the ABL in the active slot and never falls
-back to the other slot, so an update must never write an image XBL would
-reject. The plan:
+**fwupd.** fwupd's capsule path needs `UpdateCapsule` or a persistent
+`OsIndications`, which XBL doesn't have, so it needs a small plugin that
+stages images the way `openabl-update` does.
 
-1. Linux puts `abl_signed-<CHIPSET>.elf` and its `.sha256` in
-   `\openabl\update\` on the boot drive. No UEFI variables are needed, which
-   Linux can't write persistently on every chip.
-2. At the next boot, before the menu, OpenABL checks the file: its SHA-256,
-   the ELF and its segment hashes (what XBL checks), its size, the chip it
-   was built for, a newer version unless forced, and enough battery or a
-   charger.
-3. It writes the inactive slot's `abl` and reads it back, then the active
-   slot's. A failed write of the active slot is redone from the checked
-   copy. The file is then removed and the device restarts.
-4. The result goes in a UEFI variable, which the ESRT reports as
-   `last_attempt_version` and `last_attempt_status`.
-5. fwupd's UEFI capsule path needs `UpdateCapsule` or a persistent
-   `OsIndications`, which XBL doesn't offer, so fwupd needs a small plugin
-   for steps 1 and 4.
-
-A safer step can come later: start the new ABL in memory first and write it
-only once its menu comes up. A bad ABL can always be restored through EDL
-(9008) with the device's flat build.
+**Test boot.** Boot the new ABL from memory first and only write it once its
+menu comes up. A bad ABL can still be restored through EDL (9008) with the
+device's flat build.
 
 ## Licence
 

@@ -6,12 +6,11 @@
 # build.sh runs this in its container; to run it directly, fetch the sources
 # first with Scripts/fetch.sh:
 #
-#   make FEATURES=standard-boot,card-logo
+#   make FEATURES=park-display
 #
-# FEATURES (each becomes an OABL_ define):
-#   standard-boot     UEFI boot manager, BLS entries, UKIs, extlinux.conf
-#   card-logo         boot logo from a logo folder on the card
-#   sysfont           scaled system font fallback (needed on SM8750)
+# Standard boot (UEFI boot manager, BLS entries, UKIs, extlinux.conf) and
+# the boot logo from the card are always built. FEATURES adds chip-specific
+# parts (each becomes an OABL_ define):
 #   sdcc-sm4450       SD card fix for SM4450's XBL (also sdcc-sm6450,
 #                     sdcc-sm7675)
 #   loader-quirks     XBL workarounds needed by OS loaders (SDM845, SM6115)
@@ -44,10 +43,10 @@ PYTHON   ?= python3
 MICROUI  ?= build/microui
 VERSION  := $(shell cat VERSION)
 EDK2     ?= build/edk2
-FEATURES ?= standard-boot,sysfont,card-logo,sdcc-sm4450,sdcc-sm6450,sdcc-sm7675,loader-quirks
+FEATURES ?= sdcc-sm4450,sdcc-sm6450,sdcc-sm7675,loader-quirks
 OUT      ?= build/menu
 
-KNOWN := standard-boot sysfont card-logo sdcc-sm4450 sdcc-sm6450 sdcc-sm7675 \
+KNOWN := sdcc-sm4450 sdcc-sm6450 sdcc-sm7675 \
 	loader-quirks park-display
 comma := ,
 LIST := $(subst $(comma), ,$(FEATURES))
@@ -83,7 +82,7 @@ CJK_FONT := $(OBJ)/cjk-sc.oablf
 LANG_SRCS := $(sort $(wildcard Ui/Lang/*.c))
 ASSETS := Font=$(FONT) FontCjk=$(CJK_FONT)
 
-.PHONY: all sim clean
+.PHONY: all sim test clean
 all: $(OUT)/openabl-menu.efi
 
 # Linked as a boot service driver: an application would be unloaded when it
@@ -151,5 +150,17 @@ $(OBJ)/sim-$(VARIANT)/assets.o: $(OBJ)/$(VARIANT)/assets.c
 
 -include $(SIM_OBJS:.o=.d)
 
+# Host tests for the firmware update checks (Core/Sha2, Core/AblImage,
+# Core/FwUpdate), on synthetic signed images.
+TEST_SRCS := Tests/FwUpdate.c Core/Sha2.c Core/AblImage.c Core/FwUpdate.c \
+	Core/EfiData.c $(sort $(wildcard Base/*.c)) Host/Host.c
+
+test: build/test/openabl-test
+	build/test/openabl-test
+build/test/openabl-test: $(TEST_SRCS) $(wildcard Base/*.h Core/*.h)
+	@mkdir -p $(@D)
+	$(HOSTCC) -O1 -g -std=gnu11 -I. -Wall -Wextra -Wno-unused-parameter -Werror \
+		-o $@ $(TEST_SRCS) -lm
+
 clean:
-	rm -rf build/obj build/menu build/sim
+	rm -rf build/obj build/menu build/sim build/test

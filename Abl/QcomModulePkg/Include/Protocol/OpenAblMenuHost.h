@@ -53,6 +53,16 @@
  * work. Once per boot, so Android then needs a restart. Failure is not fatal.
  */
 #define OPENABL_MENU_ACTION_NATIVE_KEYMASTER      19
+/* EFI_NOT_READY during a fastboot download or write, EFI_SUCCESS when idle. */
+#define OPENABL_MENU_ACTION_FLASH_STATUS          20
+/* Once fastboot is idle, reconnects the filesystems on the partitions it
+ * flashed or erased since the last call: EFI_SUCCESS. EFI_NOT_FOUND when
+ * nothing was written, EFI_NOT_READY while fastboot is busy. Polled, so not
+ * logged. */
+#define OPENABL_MENU_ACTION_REFRESH_FLASHED       21
+/* EFI_NOT_READY if the battery is too low to flash, EFI_UNSUPPORTED if it
+ * can't be checked (no ChargerEx, as on SM6115). */
+#define OPENABL_MENU_ACTION_BATTERY_OK            22
 
 typedef struct {
   UINT8  OffmodeCharging; /* Qualcomm's charger screen flag */
@@ -115,11 +125,19 @@ typedef EFI_STATUS (EFIAPI *OPENABL_STORAGE_RUN) (
 typedef VOID (EFIAPI *OPENABL_STORAGE_LOG_SINK) (
     IN CONST UINT8 *Buffer, IN UINTN Size);
 
+/* Copies the newest *Size bytes of the log at most to Buffer, oldest first,
+ * and sets *Size to the bytes copied. With no Buffer, sets *Size to the bytes
+ * the log holds. The first line may be cut short. */
+typedef EFI_STATUS (EFIAPI *OPENABL_STORAGE_LOG_READ) (
+    IN OPENABL_STORAGE_PROTOCOL *This, OUT UINT8 *Buffer OPTIONAL,
+    IN OUT UINTN *Size);
+
 struct _OPENABL_STORAGE_PROTOCOL {
   OPENABL_STORAGE_ANDROID_PARAMS AndroidParams;
   OPENABL_STORAGE_BOOT_PREP      BootPrep;
   OPENABL_STORAGE_RUN            Run;
   OPENABL_STORAGE_LOG_SINK       LogSink;
+  OPENABL_STORAGE_LOG_READ       LogRead;
 };
 
 #endif /* __OPENABL_MENU_HOST_H__ */

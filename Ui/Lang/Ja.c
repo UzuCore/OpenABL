@@ -141,6 +141,7 @@ CONST LANG_STRINGS gLangJa = {
   .ModelScanFailed       = "デバイスモデルを検索できませんでした",
   .AblActionFailed       = "ABL がその操作を実行できませんでした",
   .PowerOffFailed        = "電源をオフにできませんでした",
+  .FlashInProgress       = "イメージを書き込み中",
   .RestartingRecovery    = "リカバリモードへ再起動中",
   .CfwRemoved            = "Linux を削除しました。リカバリで Android データを消去します。",
   .WipeInRecovery        = "Linux を削除しました。リカバリモードで初期化（Factory reset）を選択して "
@@ -148,6 +149,15 @@ CONST LANG_STRINGS gLangJa = {
   .UninstallFailed       = "アンインストール失敗",
   .Uninstalling          = "CFW をアンインストール中",
   .DontTurnOff           = "電源を切らないでください。",
+  .UpdatingOpenAbl       = "OpenABL を {} に更新中",
+  .UpdatedOpenAbl        = "OpenABL を {} に更新しました",
+  .UpdateRestarting      = "再起動しています",
+  .UpdateFailed          = "OpenABL の更新に失敗しました",
+  .UpdateCopyAgain       = "もう一度試すには、更新ファイルをもう一度コピーしてください。",
+  .UpdateNotWritten      = "アップデートをインストールできませんでした。",
+  .UpdateTooLarge        = "このデバイスにはアップデートが大きすぎます。",
+  .UpdateWrongDevice     = "このデバイス用のアップデートではありません。",
+  .UpdateDamaged         = "アップデートファイルが壊れています。",
   .UninstallNotFound     = "内部ストレージに Linux が見つかりません。",
   .UninstallUntrusted    = "パーティションテーブルを信頼できないため、何も変更しませんでした。",
   .UninstallWriteFailed  = "パーティションテーブルの書き込みに失敗しました（{}）。",
@@ -163,4 +173,19 @@ CONST LANG_STRINGS gLangJa = {
   .EntryUki              = "統合カーネルイメージ（UKI）",
   .InternalStorage       = "内部ストレージ",
   .RemovableStorage      = "外部ストレージ",
+
+  // USB storage
+  .UsbStorage           = "USB ストレージ",
+  .UsbStorageTitle      = "USB で共有中",
+  .UsbStorageWaiting    = "USB ケーブルで PC に接続してください。",
+  .UsbStorageConnected  = "接続済み。停止する前に PC で取り出してください。",
+  .UsbStorageEjected    = "取り出し済み。安全に停止できます。",
+  .UsbStorageHint       = "Windows は Linux や Android のファイルシステムを読めません。"
+                          "フォーマットを求められても実行しないでください。",
+  .UsbStorageStop       = "任意のキーを押して停止",
+  .UsbStorageNotEjected = "PC でまだ取り出されていません。"
+                          "もう一度押すとそのまま停止します。",
+  .UsbStorageStopped    = "USB ストレージを停止しました",
+  .UsbStorageFailed     = "USB ストレージを開始できませんでした",
+  .UsbStorageChoose     = "PC に見せるドライブを選んでください。",
 };

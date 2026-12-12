@@ -4,7 +4,7 @@
 #   https://github.com/OpenHandheldCollective
 # Builds the ABL with the menu program for one or more chipsets:
 #
-#   ./build.sh <chipset...|all> [--no-standard-boot] [--clean]
+#   ./build.sh <chipset...|all> [--clean]
 #
 # Needs git and Docker. The sources are fetched by Scripts/fetch.sh; the
 # program (Makefile) and the ABL (Scripts/abl.sh) are built in the tianocore
@@ -21,10 +21,10 @@ VERSION=$(cat VERSION)
 IMAGE=ghcr.io/tianocore/containers/fedora-40-dev:latest
 # The ABL tree's path in the container; its build cache stores this path.
 WORKSPACE=/workspaces/LinuxLoader
-CHIPSETS="sdm845 sm4450 sm6115 sm6450 sm7675 sm8250 sm8475 sm8550 sm8650 sm8750"
+CHIPSETS="q7790 sdm845 sm4450 sm6115 sm6450 sm7675 sm8250 sm8475 sm8550 sm8650 sm8750"
 
 usage() {
-  echo "usage: ./build.sh <chipset...|all> [--no-standard-boot] [--clean]" >&2
+  echo "usage: ./build.sh <chipset...|all> [--clean]" >&2
   echo "chipsets: $CHIPSETS" >&2
   exit 1
 }
@@ -34,8 +34,9 @@ usage() {
 # doesn't), whether to bundle edk2's USB host stack (where XBL has none),
 # extra ABL make parameters, and extra program features.
 chipset() {
-  SIGN=-v7 PVMFW=true KERNEL_PROTOCOL=1 BUNDLED_USB=0 ABL_EXTRA="" OWN="" OWN_FULL=""
+  SIGN=-v7 PVMFW=true KERNEL_PROTOCOL=1 BUNDLED_USB=0 ABL_EXTRA="" OWN=""
   case $1 in
+    q7790) OWN=park-display ;;
     sdm845) SIGN=-v5 PVMFW=false KERNEL_PROTOCOL=0 OWN=loader-quirks ;;
     sm4450) OWN=sdcc-sm4450 ;;
     sm6115) SIGN=-v6 PVMFW=false BUNDLED_USB=1 ABL_EXTRA=TARGET_SOC_SM6115=1 OWN=loader-quirks ;;
@@ -44,16 +45,15 @@ chipset() {
     sm8475) PVMFW=false ;;
     sm8550) ;;
     sm8650) OWN=park-display ;;
-    sm8750) OWN=park-display OWN_FULL=sysfont ;;
+    sm8750) OWN=park-display ;;
     sm8250) SIGN=-v6 PVMFW=false ;;
     *) echo "unknown chipset $1" >&2; usage ;;
   esac
 }
 
-STANDARD_BOOT=1 CLEAN=0 ASKED=()
+CLEAN=0 ASKED=()
 while [ $# -gt 0 ]; do
   case $1 in
-    --no-standard-boot) STANDARD_BOOT=0 ;;
     --clean) CLEAN=1 ;;
     -*) echo "unknown option $1" >&2; usage ;;
     all) ASKED+=($CHIPSETS) ;;
@@ -116,7 +116,6 @@ export ABL_CLEAN=$CLEAN
 for soc in "${ASKED[@]}"; do
   chipset "$soc"
   features=""
-  [ "$STANDARD_BOOT" = 1 ] && features="standard-boot,card-logo${OWN_FULL:+,$OWN_FULL}"
   for f in $OWN; do
     features="${features:+$features,}$f"
   done
@@ -124,7 +123,7 @@ for soc in "${ASKED[@]}"; do
   [ "$BUNDLED_USB" = 1 ] && params+=(ABL_USB_HOST_BUNDLED_STACK=1)
   [ -n "$ABL_EXTRA" ] && params+=("$ABL_EXTRA")
   quoted=$(printf " '%s'" "${params[@]}")
-  SCRIPT+="echo \"Building the program for $soc ($features)\"
+  SCRIPT+="echo \"Building the program for $soc (${features:-no extra features})\"
 make -s -C /openabl FEATURES='$features' OBJ=build/obj-abl OUT=build/menu/$soc || { echo \"ERROR: the program didn't build for $soc.\"; exit 1; }
 build $soc /openabl/build/menu/$soc/openabl-menu.efi $SIGN$quoted || exit 1
 "

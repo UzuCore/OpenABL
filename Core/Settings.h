@@ -43,6 +43,9 @@ typedef enum {
 #define SETTINGS_LANGUAGE_ONE(Id, Symbol) +1
 #define SETTINGS_LANGUAGES                (0 LANG_LIST (SETTINGS_LANGUAGE_ONE))
 
+// Most internal storage LUNs USB storage offers.
+#define SETTINGS_MAX_LUNS 8
+
 // Platform features that decide which choices are offered.
 typedef struct _SETTINGS_CAPS {
   BOOLEAN Android;
@@ -54,6 +57,14 @@ typedef struct _SETTINGS_CAPS {
   BOOLEAN DeviceInfo;
   // The ABL's log can be shown.
   BOOLEAN Log;
+  // userdata, or the SD card, can be shared over USB as a drive (fastboot
+  // runs, and XBL has the USB device protocol).
+  BOOLEAN UsbStorage;
+  BOOLEAN UsbStorageSdCard;
+  // Internal storage's LUNs, whole, which USB storage offers with the
+  // developer options on, and their sizes in bytes.
+  UINT8  UsbStorageLuns;
+  UINT64 UsbStorageLunBytes[SETTINGS_MAX_LUNS];
 } SETTINGS_CAPS;
 
 typedef struct _SETTINGS {
@@ -123,8 +134,9 @@ typedef struct _SETTINGS {
 #define SETTINGS_KEY_BOOT_LOG           "BootLog"
 #define SETTINGS_KEY_SD_DIAGNOSTICS     "SdDiagnostics"
 
-// The menu's one-off flags: each is set for the next boot and cleared once
-// used.
+// Values kept in misc's store apart from the settings, read and written with
+// SettingsFlagGet and SettingsFlagSet. Most are one-off: set for the next
+// boot and cleared once used.
 
 // Opens the model list once, at the next boot.
 #define SETTINGS_FLAG_SHOW_MODEL_MENU "ShowModelMenu"
@@ -137,6 +149,9 @@ typedef struct _SETTINGS {
 // Uninstall CFW made Android the boot mode only so recovery could wipe
 // Android's data. The first boot that isn't recovery's puts Linux back.
 #define SETTINGS_FLAG_LINUX_AFTER_RECOVERY "LinuxAfterRecovery"
+// The last firmware update attempt (FW_UPDATE_RECORD_SIZE bytes, see
+// Core/FwUpdate.h), for the ESRT. Not one-off: the next attempt replaces it.
+#define SETTINGS_FLAG_LAST_FIRMWARE_UPDATE "LastFirmwareUpdate"
 
 // Rules
 

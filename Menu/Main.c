@@ -28,14 +28,11 @@
 #include "Efi/Quirks.h"
 #include "Efi/UsbHost.h"
 #include "Efi/Files.h"
-#ifdef OABL_SYSFONT
-#include "Efi/SysFont.h"
-#endif
-#ifdef OABL_STANDARD_BOOT
+#include "Core/FwUpdate.h"
+#include "Efi/FwUpdate.h"
 #include "Boot/Bli.h"
 #include "Boot/Booter.h"
 #include "Core/Bls.h"
-#endif
 
 MENU_HOST gMenuHost;
 BOOLEAN   gMenuHostSet;
@@ -112,6 +109,7 @@ BootContextOf (
     .Rotation      = State.Settings.Rotation,
     .ModelRotation = State.Settings.ModelRotation,
     .CustomLogo    = State.Settings.CustomLogo,
+    .Language      = State.Settings.Language,
   };
   AsciiStrCopy (Ctx->Model, sizeof (Ctx->Model), State.Settings.Model);
   AsciiStrCopy (Ctx->Version, sizeof (Ctx->Version), MENU_VERSION);
@@ -200,7 +198,6 @@ FilesHost (IN CONST MENU_BOOT_CONTEXT *Ctx)
                               (VOID *)Ctx};
 }
 
-#ifdef OABL_STANDARD_BOOT
 // Returns none. The model's devicetree is installed in BeforeStart, from
 // the image's drive.
 STATIC BOOLEAN
@@ -305,22 +302,7 @@ StandardBoot (
   BooterFree (&Booter);
   return Status;
 }
-#else
-STATIC EFI_STATUS
-StandardBoot (
-  IN CONST MENU_HOST         *Host,
-  IN CONST EFI_HANDLE        *Volumes,
-  IN UINTN                    Count,
-  IN CONST MENU_BOOT_CONTEXT *Ctx
-)
-{
-  (VOID)Host, (VOID)Volumes, (VOID)Count, (VOID)Ctx;
-  MenuLog ("built without standard boot");
-  return EFI_UNSUPPORTED;
-}
-#endif
 
-#ifdef OABL_STANDARD_BOOT
 // Starts what Boot entries picked (an entry or a drive's default file) and
 // clears the pick. Returns TRUE if it started.
 STATIC BOOLEAN
@@ -367,7 +349,6 @@ BootPick (
   BliSet ("LoaderEntryOneShot", Id);
   return StandardBoot (Host, &Drive, 1, Ctx) == EFI_SUCCESS;
 }
-#endif
 
 // Runs the Linux boot on the drives the boot source allows. Returns
 // EFI_SUCCESS if an image ran and returned.
@@ -398,13 +379,11 @@ BootDrives (IN CONST MENU_HOST *Host)
     MenuLog ("no drive the boot source allows");
     return EFI_NOT_FOUND;
   }
-#ifdef OABL_STANDARD_BOOT
   if (BootPick (Host, &Ctx, Volumes, Count)) {
     FreePool (Volumes);
     Status = EFI_SUCCESS;
     goto Done;
   }
-#endif
   Status = StandardBoot (Host, Volumes, Count, &Ctx);
   FreePool (Volumes);
   MenuBootVolumes (&Ctx, &Volumes, &Count);
@@ -416,14 +395,10 @@ BootDrives (IN CONST MENU_HOST *Host)
     Status = EFI_NOT_FOUND;
   }
   FreePool (Volumes);
-#ifdef OABL_STANDARD_BOOT
 Done:
-#endif
-#ifdef OABL_CARD_LOGO
   // End the animation on its last frame, which the panel keeps through the
   // hand-over.
   MenuAnimFinish ();
-#endif
   return Status;
 }
 
@@ -644,11 +619,6 @@ FastbootPath (
     return Status;
   }
   gFastbootUp = TRUE;
-#ifdef OABL_SYSFONT
-  // Qualcomm's fastboot screens need XBL's scaled system fonts. Provide
-  // them where XBL has none (SM8750).
-  SysFontEnsure (MenuHostLogFn);
-#endif
   for (;;) {
     MENU_END End;
 
@@ -714,7 +684,6 @@ ModelListAfterRestart (IN CONST MENU_HOST *Host)
   return MenuHostAction (Host, OPENABL_MENU_ACTION_RESTART_BOOTLOADER);
 }
 
-#ifdef OABL_STANDARD_BOOT
 // Size limit for loader.conf.
 #define LOADER_CONF_LIMIT ((UINTN)64 << 10)
 
@@ -819,7 +788,6 @@ EntriesBeforeBoot (
   }
   return End.Kind != MENU_END_OPEN_MENU;
 }
-#endif
 
 // Uninstall CFW made Android the boot mode so recovery could wipe Android's
 // data, and flagged it. On the first boot that isn't recovery's (the restart
@@ -866,6 +834,63 @@ LinuxAfterRecovery (
   SettingsFlagSet (SETTINGS_FLAG_LINUX_AFTER_RECOVERY, NULL, 0);
 }
 
+// Installs a staged ABL update and restarts. Returns if there wasn't one
+// or it wasn't written.
+STATIC VOID
+UpdateScreen (
+  IN FW_UPDATE_SCREEN Screen,
+  IN CONST CHAR8     *Version,
+  IN UINT32           Status,
+  IN CONST CHAR8     *Why,
+  IN VOID            *Context
+)
+{
+  MENU_UPDATE_REASON Reason;
+
+  switch (Status) {
+  case FW_UPDATE_ERROR_RESOURCES:
+    Reason = MENU_UPDATE_TOO_LARGE;
+    break;
+  case FW_UPDATE_ERROR_FORMAT:
+    Reason = MENU_UPDATE_WRONG_DEVICE;
+    break;
+  case FW_UPDATE_ERROR_AUTH:
+    Reason = MENU_UPDATE_DAMAGED;
+    break;
+  default:
+    Reason = MENU_UPDATE_NOT_WRITTEN;
+    break;
+  }
+  if (Screen == FW_UPDATE_SCREEN_INSTALLING) {
+    Reason = MENU_UPDATE_INSTALLING;
+  } else if (Screen == FW_UPDATE_SCREEN_DONE) {
+    Reason = MENU_UPDATE_DONE;
+  }
+  MenuUpdateScreen ((CONST MENU_BOOT_CONTEXT *)Context, Reason, Version, Why);
+}
+
+STATIC VOID
+FirmwareUpdate (IN CONST MENU_HOST *Host)
+{
+  MENU_BOOT_CONTEXT Ctx;
+  EFI_HANDLE       *Volumes;
+  UINTN             Count;
+  FW_UPDATE_OUTCOME Outcome;
+
+  if (!BootContextOf (Host, &Ctx)) {
+    return;
+  }
+  QuirksPrepareStorage (QuirksChipId (), gMenuEfiLog);
+  MenuBootVolumes (&Ctx, &Volumes, &Count);
+  Outcome =
+    FwUpdateRun (Host, Volumes, Count, UpdateScreen, &Ctx, gMenuEfiLog);
+  FreePool (Volumes);
+  if (Outcome == FW_UPDATE_WRITTEN) {
+    MenuLog ("firmware updated; restarting into it");
+    MenuHostAction (Host, OPENABL_MENU_ACTION_START);
+  }
+}
+
 // Runs the boot described at MainBoot.
 STATIC EFI_STATUS
 RunBoot (
@@ -907,6 +932,13 @@ RunBoot (
     );
     EFI_STATUS Status;
 
+    // Android boots install updates too, from a drive the boot source
+    // allows (the SD card). Not on the charger's boot, and not into
+    // recovery, which should get the device going without writing ABL.
+    if (!Charger && !Recovery) {
+      FirmwareUpdate (Host);
+    }
+
     MenuLog ("%s", Recovery ? "booting Android's recovery" : "booting Android");
     Status = MenuHostAction (
       Host, Recovery ? OPENABL_MENU_ACTION_BOOT_ANDROID_RECOVERY
@@ -917,9 +949,9 @@ RunBoot (
     // Linux boot.
     return FastbootPath (Host, MENU_START_RESULT_ANDROID_FAILED);
   }
+  FirmwareUpdate (Host);
   Usb = (State->Flags & OPENABL_MENU_STATE_USB_HOST) &&
         (State->Settings.BootSource == BOOT_SOURCE_USB || Alt);
-#ifdef OABL_STANDARD_BOOT
   if (!EntriesBeforeBoot (Host, Usb)) {
     MenuLog ("Boot entries: Back, so the menu");
     if (Usb) {
@@ -929,7 +961,6 @@ RunBoot (
     }
     return FastbootPath (Host, MENU_START_RESULT_NONE);
   }
-#endif
   Result = LinuxBoot (Host, Usb, &UsbUp);
   MenuLog ("nothing booted (%u); the menu says why", Result);
   HoldLogUntilKey (State);

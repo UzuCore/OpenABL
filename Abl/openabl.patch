@@ -507,6 +507,50 @@ index a4fcba9..6dcf2d8 100644
  INT32 FdtGetPropLen (VOID *Fdt, INT32 Offset, CONST CHAR8 *Name);
  VOID FdtUpdateNodeOffsetInList (INT32 NodeOffset, INT32 DiffLen);
  INT32 FdtSetProp (VOID *Fdt, INT32 Offset, CONST CHAR8 *Name,
+diff --git a/QcomModulePkg/Library/BootLib/Board.c b/QcomModulePkg/Library/BootLib/Board.c
+index 05786ca..6804545 100644
+--- a/QcomModulePkg/Library/BootLib/Board.c
++++ b/QcomModulePkg/Library/BootLib/Board.c
+@@ -837,9 +837,38 @@ UINT32 BoardPlatformVersion (VOID)
+   return platform_board_info.PlatformInfo.version;
+ }
+ 
++#if defined (TARGET_SOC_SM6115)
++STATIC BOOLEAN
++PanelIsBm5460bb1 (VOID)
++{
++  STATIC INT8 Cached = -1;
++  CHAR8       Panel[256];
++  UINTN       Size = sizeof (Panel) - 1;
++
++  if (Cached < 0) {
++    Cached = 0;
++    if (gRT->GetVariable ((CHAR16 *)L"DisplayPanelConfiguration",
++                          &gQcomTokenSpaceGuid, NULL, &Size,
++                          Panel) == EFI_SUCCESS) {
++      Panel[MIN (Size, sizeof (Panel) - 1)] = '\0';
++      Cached = AsciiStrStr (Panel, "bm5460bb1") != NULL;
++    }
++  }
++  return Cached == 1;
++}
++#endif
++
+ UINT32 BoardPlatformSubType (VOID)
+ {
+-  return platform_board_info.PlatformInfo.subtype;
++  UINT32 SubType = platform_board_info.PlatformInfo.subtype;
++
++#if defined (TARGET_SOC_SM6115)
++  /* OpenABL: Set bit 7 if panel is bm5460bb1 */
++  if (PanelIsBm5460bb1 ()) {
++    SubType = (SubType & 0x7F) | 0x80;
++  }
++#endif
++  return SubType;
+ }
+ 
+ UINT32 BoardOEMVariantId (VOID)
 diff --git a/QcomModulePkg/Library/BootLib/BootLib.inf b/QcomModulePkg/Library/BootLib/BootLib.inf
 index 07eac0d..ec4aec1 100644
 --- a/QcomModulePkg/Library/BootLib/BootLib.inf
@@ -899,10 +943,18 @@ index 975e656..51ffe92 100644
                          "powering down the display and controller\n"));
  
 diff --git a/QcomModulePkg/Library/FastbootLib/FastbootCmds.c b/QcomModulePkg/Library/FastbootLib/FastbootCmds.c
-index 1ca6796..d1bc6e0 100644
+index 1ca6796..f29b17f 100644
 --- a/QcomModulePkg/Library/FastbootLib/FastbootCmds.c
 +++ b/QcomModulePkg/Library/FastbootLib/FastbootCmds.c
-@@ -153,6 +153,7 @@ STATIC FASTBOOT_VAR *Varlist;
+@@ -91,6 +91,7 @@ found at
+ #include <Library/DevicePathLib.h>
+ #include <Library/MemoryAllocationLib.h>
+ #include <Library/MenuKeysDetection.h>
++#include <Library/OpenAblMenu.h>
+ #include <Library/PartitionTableUpdate.h>
+ #include <Library/PcdLib.h>
+ #include <Library/PrintLib.h>
+@@ -153,6 +154,7 @@ STATIC FASTBOOT_VAR *Varlist;
  STATIC BOOLEAN Finished = FALSE;
  STATIC CHAR8 StrSerialNum[MAX_RSP_SIZE];
  STATIC CHAR8 FullProduct[MAX_RSP_SIZE];
@@ -910,7 +962,109 @@ index 1ca6796..d1bc6e0 100644
  STATIC CHAR8 StrVariant[MAX_RSP_SIZE];
  STATIC CHAR8 StrBatteryVoltage[MAX_RSP_SIZE];
  STATIC CHAR8 StrBatterySocOk[MAX_RSP_SIZE];
-@@ -692,6 +693,10 @@ HandleChunkTypeRaw (sparse_header_t *sparse_header,
+@@ -200,6 +202,16 @@ STATIC UINT32 SlotCount;
+ extern struct PartitionEntry PtnEntries[MAX_NUM_PARTITIONS];
+ 
+ STATIC ANDROID_FASTBOOT_STATE mState = ExpectCmdState;
++/* A completed download normally gets a flash command once its OKAY is out.
++ * A standalone download can leave the USB link open, so the handoff wait is
++ * bounded. */
++#define DOWNLOAD_HANDOFF_MS 1000
++STATIC UINT64 mDownloadHandoffUntil;
++/* A host killed mid-download can leave the USB link up with nothing more
++ * coming, so a download stops counting as busy after this long without
++ * data. */
++#define DOWNLOAD_STALL_MS 5000
++STATIC UINT64 mLastDataMs;
+ /* When in ExpectDataState, the number of bytes of data to expect: */
+ STATIC UINT64 mNumDataBytes;
+ STATIC UINT64 mFlashNumDataBytes;
+@@ -275,7 +287,7 @@ BOOLEAN IsFlashSplitNeeded (VOID)
+ 
+ BOOLEAN FlashComplete (VOID)
+ {
+-  return IsFlashComplete;
++  return __atomic_load_n (&IsFlashComplete, __ATOMIC_ACQUIRE);
+ }
+ 
+ #ifdef DISABLE_PARALLEL_DOWNLOAD_FLASH
+@@ -452,6 +464,37 @@ PartitionGetInfo (IN CHAR16 *PartitionName,
+   return EFI_NOT_FOUND;
+ }
+ 
++/* Partitions flashed or erased since the menu last asked, so the menu can
++ * look at them again. mWrittenAny also covers what has no handle to
++ * reconnect, such as the partition table. */
++#define MAX_WRITTEN_PARTITIONS 16
++STATIC EFI_HANDLE mWritten[MAX_WRITTEN_PARTITIONS];
++STATIC UINTN mWrittenCount;
++STATIC BOOLEAN mWrittenAny;
++
++/* Reconnects the drivers on each partition written since the last call, so
++ * a filesystem on it is read afresh. EFI_NOT_READY while fastboot downloads
++ * or writes, EFI_NOT_FOUND when nothing was written. */
++EFI_STATUS
++FastbootRefreshWritten (VOID)
++{
++  UINTN Index;
++
++  if (FastbootFlashBusy ()) {
++    return EFI_NOT_READY;
++  }
++  if (!mWrittenAny) {
++    return EFI_NOT_FOUND;
++  }
++  for (Index = 0; Index < mWrittenCount; Index++) {
++    gBS->DisconnectController (mWritten[Index], NULL, NULL);
++    gBS->ConnectController (mWritten[Index], NULL, NULL, TRUE);
++  }
++  mWrittenCount = 0;
++  mWrittenAny = FALSE;
++  return EFI_SUCCESS;
++}
++
+ STATIC VOID FastbootPublishSlotVars (VOID)
+ {
+   UINT32 i;
+@@ -591,6 +634,37 @@ STATIC VOID PopulateMultislotMetadata (VOID)
+ }
+ 
+ #ifdef ENABLE_UPDATE_PARTITIONS_CMDS
++/* Notes a flashed or erased partition for FastbootRefreshWritten. */
++STATIC VOID
++NoteWritten (IN CHAR16 *PartitionName)
++{
++  EFI_BLOCK_IO_PROTOCOL *BlockIo = NULL;
++  EFI_HANDLE *Handle = NULL;
++  UINTN Index;
++
++  mWrittenAny = TRUE;
++  /* As the flash handlers call it: Handle receives the handle itself. */
++  if (PartitionGetInfo (PartitionName, &BlockIo, &Handle) != EFI_SUCCESS ||
++      !Handle) {
++    return;
++  }
++  for (Index = 0; Index < mWrittenCount; Index++) {
++    if (mWritten[Index] == (EFI_HANDLE)Handle) {
++      return;
++    }
++  }
++  if (mWrittenCount < MAX_WRITTEN_PARTITIONS) {
++    mWritten[mWrittenCount++] = (EFI_HANDLE)Handle;
++  }
++}
++
++/* The flash worker publishes completion to the menu and USB polling loop. */
++STATIC VOID
++SetFlashComplete (IN BOOLEAN Complete)
++{
++  __atomic_store_n (&IsFlashComplete, Complete, __ATOMIC_RELEASE);
++}
++
+ /* Helper function to write data to disk */
+ STATIC EFI_STATUS
+ WriteToDisk (IN EFI_BLOCK_IO_PROTOCOL *BlockIo,
+@@ -692,6 +766,10 @@ HandleChunkTypeRaw (sparse_header_t *sparse_header,
    return EFI_SUCCESS;
  }
  
@@ -921,7 +1075,7 @@ index 1ca6796..d1bc6e0 100644
  STATIC EFI_STATUS
  HandleChunkTypeFill (sparse_header_t *sparse_header,
          chunk_header_t *chunk_header,
-@@ -701,7 +706,10 @@ HandleChunkTypeFill (sparse_header_t *sparse_header,
+@@ -701,7 +779,10 @@ HandleChunkTypeFill (sparse_header_t *sparse_header,
    UINT32 *FillBuf = NULL;
    UINT32 FillVal;
    EFI_STATUS Status = EFI_SUCCESS;
@@ -933,7 +1087,7 @@ index 1ca6796..d1bc6e0 100644
  
    if (sparse_header == NULL ||
        chunk_header == NULL ||
-@@ -717,46 +725,62 @@ HandleChunkTypeFill (sparse_header_t *sparse_header,
+@@ -717,46 +798,62 @@ HandleChunkTypeFill (sparse_header_t *sparse_header,
      return EFI_INVALID_PARAMETER;
    }
  
@@ -1022,7 +1176,7 @@ index 1ca6796..d1bc6e0 100644
  
      SparseImgData->WrittenBlockCount =
        SparseImgData->TotalBlocks *
-@@ -764,22 +788,19 @@ HandleChunkTypeFill (sparse_header_t *sparse_header,
+@@ -764,22 +861,19 @@ HandleChunkTypeFill (sparse_header_t *sparse_header,
      Status = WriteToDisk (SparseImgData->BlockIo,
                            SparseImgData->Handle,
                            (VOID *)FillBuf,
@@ -1048,8 +1202,12 @@ index 1ca6796..d1bc6e0 100644
      return Status;
  }
  
-@@ -1431,7 +1452,8 @@ SparseImgFlashThread (VOID* Arg)
-   IsFlashComplete = FALSE;
+@@ -1428,16 +1522,17 @@ SparseImgFlashThread (VOID* Arg)
+   }
+ 
+   KernIntf->Lock->AcquireLock (LockFlash);
+-  IsFlashComplete = FALSE;
++  SetFlashComplete (FALSE);
    FlashSplitNeeded = TRUE;
  
 -  HandleSparseImgFlash (ThreadFlashInfo->PartitionName,
@@ -1058,17 +1216,215 @@ index 1ca6796..d1bc6e0 100644
            ThreadFlashInfo->PartitionSize,
            ThreadFlashInfo->FlashDataBuffer,
            ThreadFlashInfo->FlashNumDataBytes);
-@@ -1980,6 +2002,9 @@ CmdFlash (IN CONST CHAR8 *arg, IN VOID *data, IN UINT32 sz)
+ 
+   FlashSplitNeeded = FALSE;
+-  IsFlashComplete = TRUE;
++  SetFlashComplete (TRUE);
+   KernIntf->Lock->ReleaseLock (LockFlash);
+ 
+   ThreadStackNodeRemove (CurrentThread);
+@@ -1527,8 +1622,12 @@ CmdDownload (IN CONST CHAR8 *arg, IN VOID *data, IN UINT32 sz)
+ 
+   mState = ExpectDataState;
+   mBytesReceivedSoFar = 0;
+-  GetFastbootDeviceData ()->UsbDeviceProtocol->Send (
+-      ENDPOINT_OUT, sizeof (Response), GetFastbootDeviceData ()->gTxBuffer);
++  mLastDataMs = GetTimerCountms ();
++  if (EFI_ERROR (GetFastbootDeviceData ()->UsbDeviceProtocol->Send (
++      ENDPOINT_OUT, sizeof (Response), GetFastbootDeviceData ()->gTxBuffer))) {
++    FastbootCancelDownload ();
++    return;
++  }
+   DEBUG ((EFI_D_VERBOSE, "CmdDownload: Send 12 %a\n",
+           GetFastbootDeviceData ()->gTxBuffer));
+ }
+@@ -1980,14 +2079,17 @@ CmdFlash (IN CONST CHAR8 *arg, IN VOID *data, IN UINT32 sz)
                  PartitionName, ARRAY_SIZE (PartitionName));
          ThreadFlashInfo->PartitionSize = ARRAY_SIZE (PartitionName);
  
 +        /* Before the thread runs, so AcceptCmd holds back the next command
 +         * from the start. */
-+        IsFlashComplete = FALSE;
++        SetFlashComplete (FALSE);
          Status = CreateSparseImgFlashThread (ThreadFlashInfo);
        } else {
-         IsFlashComplete = FALSE;
-@@ -3583,6 +3608,29 @@ AcceptCmdHandler (IN EFI_EVENT Event, IN VOID *Context)
+-        IsFlashComplete = FALSE;
++        SetFlashComplete (FALSE);
+ 
+         Status = HandleUsbEventsInTimer ();
+         if (EFI_ERROR (Status)) {
+           DEBUG ((EFI_D_ERROR, "Failed to handle usb event: %r\n", Status));
+-          IsFlashComplete = TRUE;
++          SetFlashComplete (TRUE);
+           StopUsbTimer ();
+         } else {
+           UsbTimerStarted = TRUE;
+@@ -2005,7 +2107,7 @@ CmdFlash (IN CONST CHAR8 *arg, IN VOID *data, IN UINT32 sz)
+       FlashResult = HandleSparseImgFlash (PartitionName,
+                                         ARRAY_SIZE (PartitionName),
+                                         mFlashDataBuffer, mFlashNumDataBytes);
+-      IsFlashComplete = TRUE;
++      SetFlashComplete (TRUE);
+       StopUsbTimer ();
+     }
+   } else if (!AsciiStrnCmp (UbiHeader->HdrMagic, UBI_HEADER_MAGIC, 4)) {
+@@ -2057,6 +2159,8 @@ CmdFlash (IN CONST CHAR8 *arg, IN VOID *data, IN UINT32 sz)
+   }
+ 
+ out:
++  /* With the slot suffix and Lun, before LunSet is cleared. */
++  NoteWritten (PartitionName);
+   if ((!AsciiStrnCmp (arg, "system", AsciiStrLen ("system"))||
+     !AsciiStrnCmp (arg, "super", AsciiStrLen ("super"))) &&
+     !IsEnforcing () &&
+@@ -2161,6 +2265,7 @@ CmdErase (IN CONST CHAR8 *arg, IN VOID *data, IN UINT32 sz)
+   UnicodeSPrint (OutputString, sizeof (OutputString),
+                  L"Erasing partition %s\r\n", PartitionName);
+   Status = FastbootErasePartition (PartitionName);
++  NoteWritten (PartitionName);
+   if (EFI_ERROR (Status)) {
+     FastbootFail ("Check device console.");
+     DEBUG ((EFI_D_ERROR, "Couldn't erase image:  %r\n", Status));
+@@ -2289,7 +2394,7 @@ FlashCompleteHandler (IN EFI_EVENT Event, IN VOID *Context)
+   EFI_STATUS Status = EFI_SUCCESS;
+ 
+   /* Wait for flash completely before sending okay */
+-  if (!IsFlashComplete) {
++  if (!FlashComplete ()) {
+     Status = gBS->SetTimer (Event, TimerRelative, 100000);
+     if (EFI_ERROR (Status)) {
+       FastbootFail ("Failed to set timer for waiting flash completely");
+@@ -2298,6 +2403,8 @@ FlashCompleteHandler (IN EFI_EVENT Event, IN VOID *Context)
+     return;
+   }
+ 
++  /* The OKAY can come long after the last byte, so the handoff starts now. */
++  mDownloadHandoffUntil = GetTimerCountms () + DOWNLOAD_HANDOFF_MS;
+   FastbootOkay ("");
+ Out:
+   gBS->CloseEvent (Event);
+@@ -2343,6 +2450,7 @@ AcceptData (IN UINT64 Size, IN VOID *Data)
+   }
+ 
+   mBytesReceivedSoFar += Size;
++  mLastDataMs = GetTimerCountms ();
+ 
+   /* Either queue the max transfer size 1 MB or only queue the remaining
+    * amount of data left to avoid zlt issues
+@@ -2359,6 +2467,7 @@ AcceptData (IN UINT64 Size, IN VOID *Data)
+       gBS->SetMem ((VOID *)(Data + mNumDataBytes), RoundSize - mNumDataBytes,
+                    0);
+     }
++    mDownloadHandoffUntil = GetTimerCountms () + DOWNLOAD_HANDOFF_MS;
+     mState = ExpectCmdState;
+ 
+     if (IsUseMThreadParallel ())  {
+@@ -2371,8 +2480,11 @@ AcceptData (IN UINT64 Size, IN VOID *Data)
+       FastbootOkayDelay ();
+     }
+   } else {
+-    GetFastbootDeviceData ()->UsbDeviceProtocol->Send (
+-        ENDPOINT_IN, GetXfrSize (), (Data + mBytesReceivedSoFar));
++    if (EFI_ERROR (GetFastbootDeviceData ()->UsbDeviceProtocol->Send (
++        ENDPOINT_IN, GetXfrSize (), (Data + mBytesReceivedSoFar)))) {
++      FastbootCancelDownload ();
++      return;
++    }
+     DEBUG ((EFI_D_VERBOSE, "AcceptData: Send %d\n", GetXfrSize ()));
+   }
+ }
+@@ -2511,7 +2623,7 @@ GetMaxAllocatableMemory (
+ //Shoud block command until flash finished
+ VOID WaitForFlashFinished (VOID)
+ {
+-  if (!IsFlashComplete &&
++  if (!FlashComplete () &&
+     IsUseMThreadParallel ()) {
+     KernIntf->Lock->AcquireLock (LockFlash);
+     KernIntf->Lock->ReleaseLock (LockFlash);
+@@ -3539,6 +3651,82 @@ CmdOemDevinfo (CONST CHAR8 *arg, VOID *data, UINT32 sz)
+   FastbootOkay ("");
+ }
+ 
++/* The host reads responses of up to 256 bytes (FB_RESPONSE_SZ), longer than
++ * the MAX_RSP_SIZE that FastbootInfo allows, so a log line goes out whole
++ * when its text fits in what follows "INFO". */
++#define LOG_RSP_SIZE  256
++#define LOG_INFO_TEXT (LOG_RSP_SIZE - 4)
++
++/* Sends "INFO" and Len bytes of Text, which the TX buffer has room for. */
++STATIC VOID
++LogInfo (IN CONST CHAR8 *Text, IN UINTN Len)
++{
++  CHAR8 *Tx = GetFastbootDeviceData ()->gTxBuffer;
++
++  gBS->CopyMem (Tx, "INFO", 4);
++  gBS->CopyMem (Tx + 4, (VOID *)Text, Len);
++  GetFastbootDeviceData ()->UsbDeviceProtocol->Send (ENDPOINT_OUT, 4 + Len,
++                                                     Tx);
++}
++
++/* Sends the OpenABL log, the one the menu's Log screen shows, as INFO lines.
++ * A line longer than an INFO response goes on as many as it needs. The host
++ * prints them to stderr:
++ *   fastboot oem log 2>&1 | sed 's/^(bootloader) //' > openabl.log */
++STATIC VOID
++CmdOemLog (CONST CHAR8 *Arg, VOID *Data, UINT32 Size)
++{
++  CHAR8 Text[LOG_INFO_TEXT];
++  CHAR8 *Log = NULL;
++  UINTN LogSize = 0;
++  UINTN Pos = 0;
++  UINTN Index;
++  EFI_STATUS Status;
++
++  Status = OpenAblLogRead (&Log, &LogSize);
++  if (EFI_ERROR (Status)) {
++    FastbootFail (Status == EFI_NOT_FOUND ? "No OpenABL log"
++                                          : "Couldn't read the OpenABL log");
++    return;
++  }
++
++  while (Pos < LogSize) {
++    UINTN End = Pos;
++    UINTN Next;
++
++    while (End < LogSize && Log[End] != '\n') {
++      End++;
++    }
++    Next = End + 1;
++    while (End > Pos && Log[End - 1] == '\r') {
++      End--;
++    }
++
++    /* Blank lines are left out, as on the Log screen. */
++    while (Pos < End) {
++      UINTN Len = MIN (End - Pos, sizeof (Text));
++
++      /* Not in the middle of a UTF-8 character. */
++      while (Pos + Len < End && Len > 1 &&
++             ((UINT8)Log[Pos + Len] & 0xC0) == 0x80) {
++        Len--;
++      }
++      for (Index = 0; Index < Len; Index++) {
++        CHAR8 C = Log[Pos + Index];
++
++        Text[Index] = ((UINT8)C < 0x20 && C != '\t') ? '?' : C;
++      }
++      LogInfo (Text, Len);
++      WaitForTransferComplete ();
++      Pos += Len;
++    }
++    Pos = Next;
++  }
++
++  FreePool (Log);
++  FastbootOkay ("");
++}
++
+ STATIC EFI_STATUS
+ AcceptCmdTimerInit (IN UINT64 Size, IN CHAR8 *Data)
+ {
+@@ -3583,6 +3771,54 @@ AcceptCmdHandler (IN EFI_EVENT Event, IN VOID *Context)
    AcceptCmdInfo = NULL;
  }
  
@@ -1077,11 +1433,36 @@ index 1ca6796..d1bc6e0 100644
 +STATIC UINT64 DeferredCmdSize;
 +STATIC BOOLEAN HasDeferredCmd = FALSE;
 +
++BOOLEAN
++FastbootFlashBusy (VOID)
++{
++  UINT64 Now = GetTimerCountms ();
++
++  return (mState == ExpectDataState && Now - mLastDataMs < DOWNLOAD_STALL_MS) ||
++         !FlashComplete () || HasDeferredCmd ||
++         (mDownloadHandoffUntil && Now < mDownloadHandoffUntil);
++}
++
++/* Drops an interrupted USB receive without touching an in-flight write. */
++VOID
++FastbootCancelDownload (VOID)
++{
++  mDownloadHandoffUntil = 0;
++  if (mState == ExpectDataState) {
++    mState = ExpectCmdState;
++    mNumDataBytes = 0;
++    mBytesReceivedSoFar = 0;
++    if (IsUseMThreadParallel ()) {
++      KernIntf->Lock->ReleaseLock (LockDownload);
++    }
++  }
++}
++
 +/* Runs the held back command once the write ends. */
 +VOID
 +FastbootRunDeferredCmd (VOID)
 +{
-+  if (!HasDeferredCmd || !IsFlashComplete) {
++  if (!HasDeferredCmd || !FlashComplete ()) {
 +    return;
 +  }
 +  HasDeferredCmd = FALSE;
@@ -1098,11 +1479,20 @@ index 1ca6796..d1bc6e0 100644
  STATIC VOID
  AcceptCmd (IN UINT64 Size, IN CHAR8 *Data)
  {
-@@ -3606,6 +3654,18 @@ AcceptCmd (IN UINT64 Size, IN CHAR8 *Data)
+@@ -3599,6 +3835,7 @@ AcceptCmd (IN UINT64 Size, IN CHAR8 *Data)
+   if (Size > MAX_FASTBOOT_COMMAND_SIZE)
+     Size = MAX_FASTBOOT_COMMAND_SIZE;
+   Data[Size] = '\0';
++  mDownloadHandoffUntil = 0;
+ 
+   DEBUG ((EFI_D_INFO, "Handling Cmd: %a\n", Data));
+ 
+@@ -3606,7 +3843,19 @@ AcceptCmd (IN UINT64 Size, IN CHAR8 *Data)
      /* Wait for flash finished before next command */
      if (AsciiStrnCmp (Data, "download", AsciiStrLen ("download"))) {
        StopUsbTimer ();
-+      if (!IsFlashComplete &&
+-      if (!IsFlashComplete &&
++      if (!FlashComplete () &&
 +          IsUseMThreadParallel ()) {
 +        /* Waiting on LockFlash here would stall the caller's loop, and the
 +         * menu with it, until the write ends. FastbootRunDeferredCmd runs
@@ -1114,10 +1504,19 @@ index 1ca6796..d1bc6e0 100644
 +        HasDeferredCmd = TRUE;
 +        return;
 +      }
-       if (!IsFlashComplete &&
++      if (!FlashComplete () &&
            !IsUseMThreadParallel ()) {
          Status = AcceptCmdTimerInit (Size, Data);
-@@ -4048,7 +4108,8 @@ FastbootCommandSetup (IN VOID *Base, IN UINT64 Size)
+         if (Status == EFI_SUCCESS) {
+@@ -3986,6 +4235,7 @@ FastbootCommandSetup (IN VOID *Base, IN UINT64 Size)
+       {"oem set-hw-fence-value", CmdOemSetHwFenceValue},
+       {"oem set-gpu-preemption", CmdOemSetGpuPreemptionValue},
+       {"oem device-info", CmdOemDevinfo},
++      {"oem log", CmdOemLog},
+ #if HIBERNATION_SUPPORT_NO_AES
+       {"oem golden-snapshot", CmdGoldenSnapshot},
+ #endif
+@@ -4048,7 +4298,8 @@ FastbootCommandSetup (IN VOID *Base, IN UINT64 Size)
    AsciiSPrint (EraseBlkSizeStr, sizeof (EraseBlkSizeStr), " 0x%x", BlkSize);
    FastbootPublishVar ("erase-block-size", EraseBlkSizeStr);
    GetDevInfo (&DevInfoPtr);
@@ -1128,10 +1527,17 @@ index 1ca6796..d1bc6e0 100644
    BatterySocOk = TargetBatterySocOk (&BatteryVoltage);
    AsciiSPrint (StrBatteryVoltage, sizeof (StrBatteryVoltage), "%d",
 diff --git a/QcomModulePkg/Library/FastbootLib/FastbootCmds.h b/QcomModulePkg/Library/FastbootLib/FastbootCmds.h
-index f4d3522..552dd44 100644
+index f4d3522..515686d 100644
 --- a/QcomModulePkg/Library/FastbootLib/FastbootCmds.h
 +++ b/QcomModulePkg/Library/FastbootLib/FastbootCmds.h
-@@ -234,4 +234,6 @@ BOOLEAN IsDisableParallelDownloadFlash (VOID);
+@@ -230,8 +230,13 @@ VOID
+ GetDevInfo (DeviceInfo **DevinfoPtr);
+ BOOLEAN IsFlashSplitNeeded (VOID);
+ BOOLEAN FlashComplete (VOID);
++BOOLEAN FastbootFlashBusy (VOID);
++VOID FastbootCancelDownload (VOID);
++EFI_STATUS FastbootRefreshWritten (VOID);
+ BOOLEAN IsDisableParallelDownloadFlash (VOID);
  BOOLEAN IsUseMThreadParallel (VOID);
  VOID ThreadSleep (TimeDuration Delay);
  VOID WaitForFlashFinished (VOID);
@@ -1139,7 +1545,7 @@ index f4d3522..552dd44 100644
 +VOID FastbootDropDeferredCmd (VOID);
  #endif
 diff --git a/QcomModulePkg/Library/FastbootLib/FastbootMain.c b/QcomModulePkg/Library/FastbootLib/FastbootMain.c
-index 05554a6..471df0b 100755
+index 05554a6..3244ca8 100755
 --- a/QcomModulePkg/Library/FastbootLib/FastbootMain.c
 +++ b/QcomModulePkg/Library/FastbootLib/FastbootMain.c
 @@ -160,7 +160,12 @@ DummyNotify (IN EFI_EVENT Event, IN VOID *Context)
@@ -1182,19 +1588,36 @@ index 05554a6..471df0b 100755
    return Status;
  }
  
-@@ -267,6 +277,11 @@ FastbootUsbDeviceStop (VOID)
+@@ -267,6 +277,12 @@ FastbootUsbDeviceStop (VOID)
  {
    EFI_STATUS Status;
  
 +  if (!mFastbootUsbStarted) {
 +    return EFI_SUCCESS;
 +  }
++  FastbootCancelDownload ();
 +  mFastbootUsbStarted = FALSE;
 +
    /* Free the Rx & Tx Buffers */
    Status = Fbd.UsbDeviceProtocol->FreeTransferBuffer (Fbd.gTxBuffer);
    if (EFI_ERROR (Status)) {
-@@ -352,6 +367,12 @@ EFI_STATUS HandleUsbEvents (VOID)
+@@ -302,6 +318,7 @@ ProcessBulkXfrCompleteRx (IN USB_DEVICE_TRANSFER_OUTCOME *Uto)
+   case UsbDeviceTransferStatusCancelled:
+     // if usb connected, retry, otherwise wait to get connected, then retry
+     DEBUG ((EFI_D_ERROR, "Bulk in XFR aborted\n"));
++    FastbootCancelDownload ();
+     Status = EFI_ABORTED;
+     break;
+ 
+@@ -333,6 +350,7 @@ ProcessBulkXfrCompleteTx (IN USB_DEVICE_TRANSFER_OUTCOME *Uto)
+ 
+   case UsbDeviceTransferStatusCancelled:
+     DEBUG ((EFI_D_ERROR, "Bulk in xfr aborted"));
++    FastbootCancelDownload ();
+     Status = EFI_ABORTED;
+     break;
+ 
+@@ -352,6 +370,12 @@ EFI_STATUS HandleUsbEvents (VOID)
    USB_DEVICE_EVENT_DATA Payload;
    UINTN PayloadSize;
  
@@ -1207,7 +1630,15 @@ index 05554a6..471df0b 100755
    /* Look for Event from Usb device protocol */
    Fbd.UsbDeviceProtocol->HandleEvent (&Msg, &PayloadSize, &Payload);
    if (UsbDeviceEventDeviceStateChange == Msg) {
-@@ -392,37 +413,120 @@ EFI_STATUS HandleUsbEvents (VOID)
+@@ -362,6 +386,7 @@ EFI_STATUS HandleUsbEvents (VOID)
+     }
+     if (UsbDeviceStateDisconnected == Payload.DeviceState) {
+       DEBUG ((EFI_D_VERBOSE, "Fastboot Device disconnected\n"));
++      FastbootCancelDownload ();
+     }
+   } else if (UsbDeviceEventTransferNotification == Msg) {
+     /* Check if the transfer notification is on the Bulk EP and process it*/
+@@ -392,37 +417,120 @@ EFI_STATUS HandleUsbEvents (VOID)
    return Status;
  }
  
@@ -1364,7 +1795,18 @@ diff --git a/QcomModulePkg/Library/avb/VerifiedBoot.c b/QcomModulePkg/Library/av
 index 012a75d..e89e6e0 100644
 --- a/QcomModulePkg/Library/avb/VerifiedBoot.c
 +++ b/QcomModulePkg/Library/avb/VerifiedBoot.c
-@@ -1818,7 +1818,7 @@ out:
+@@ -161,7 +161,9 @@ AppendVBCommonCmdLine (BootInfo *Info)
+ {
+   EFI_STATUS Status = EFI_SUCCESS;
+ 
+-  if (Info->VbIntf->Revision >= QCOM_VERIFIEDBOOT_PROTOCOL_REVISION) {
++  /* OpenABL: from 0x10002, as the stock SDM845 and SM8250 ABLs do. Without
++   * the state, Android treats the device as locked. */
++  if (Info->VbIntf->Revision > QCOM_VERIFIEDBOOT_PROTOCOL_FIRST_REVISION) {
+     GUARD (AppendVBCmdLine (Info, VerifiedState));
+     GUARD (AppendVBCmdLine (Info, VbSn[Info->BootState].name));
+   }
+@@ -1818,7 +1820,7 @@ out:
    return Status;
  }
  
@@ -1373,7 +1815,7 @@ index 012a75d..e89e6e0 100644
  DisplayVerifiedBootScreen (BootInfo *Info)
  {
    EFI_STATUS Status = EFI_SUCCESS;
-@@ -2264,7 +2264,7 @@ get_ptn_name:
+@@ -2264,7 +2266,7 @@ get_ptn_name:
    }
  
    if (AVBVersion != AVB_LE) {
@@ -1579,7 +2021,7 @@ index 395087e..97b00ae 100644
  	}
 +!endif
 diff --git a/QcomModulePkg/QcomModulePkg.fdf b/QcomModulePkg/QcomModulePkg.fdf
-index 226f6fb..e9efd48 100755
+index 226f6fb..12d2be5 100755
 --- a/QcomModulePkg/QcomModulePkg.fdf
 +++ b/QcomModulePkg/QcomModulePkg.fdf
 @@ -56,10 +56,11 @@
@@ -1627,6 +2069,20 @@ index 226f6fb..e9efd48 100755
  
  [FV.FVMAIN_COMPACT]
  FvAlignment        = 8
+@@ -139,6 +155,13 @@ READ_LOCK_STATUS   = TRUE
+       SECTION FV_IMAGE = FVMAIN
+     }
+   }
++!if $(OPENABL_MENU) == 1
++  # Image tag for firmware updates, written by Scripts/abl.sh. Kept
++  # outside the compressed FV so it can be read from the .elf.
++  FILE FREEFORM = 1ad3b37f-7fdc-407d-800a-c248ea5cda16 {
++    SECTION RAW = QcomModulePkg/Prebuilt/OpenAblMenu/image-tag.bin
++  }
++!endif
+ 
+ ################################################################################
+ #
 diff --git a/makefile b/makefile
 index 8904640..3e01979 100644
 --- a/makefile

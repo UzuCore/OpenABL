@@ -162,6 +162,7 @@ CONST LANG_STRINGS gLangFr = {
   .ModelScanFailed     = "Impossible de rechercher les modèles d'appareil",
   .AblActionFailed     = "L'ABL n'a pas pu effectuer cette opération",
   .PowerOffFailed      = "Impossible d'éteindre l'appareil",
+  .FlashInProgress     = "Flashage en cours",
   .RestartingRecovery  = "Redémarrage en mode récupération",
   .CfwRemoved         = "Linux a été supprimé. Le mode récupération va "
                         "maintenant effacer les données Android.",
@@ -171,6 +172,15 @@ CONST LANG_STRINGS gLangFr = {
   .UninstallFailed    = "Échec de la désinstallation",
   .Uninstalling       = "Désinstallation du CFW",
   .DontTurnOff        = "N'éteignez pas l'appareil.",
+  .UpdatingOpenAbl    = "Mise à jour d'OpenABL vers {}",
+  .UpdatedOpenAbl     = "OpenABL mis à jour vers {}",
+  .UpdateRestarting   = "Redémarrage",
+  .UpdateFailed       = "Échec de la mise à jour d'OpenABL",
+  .UpdateCopyAgain    = "Copiez à nouveau les fichiers de mise à jour pour réessayer.",
+  .UpdateNotWritten   = "La mise à jour n'a pas pu être installée.",
+  .UpdateTooLarge     = "La mise à jour est trop volumineuse pour cet appareil.",
+  .UpdateWrongDevice  = "La mise à jour n'est pas destinée à cet appareil.",
+  .UpdateDamaged      = "Les fichiers de mise à jour sont endommagés.",
   .UninstallNotFound  = "Linux n'est plus présent sur le stockage interne.",
   .UninstallUntrusted = "La table de partitions ne peut pas être considérée "
                         "comme fiable. Aucune modification n'a été effectuée.",
@@ -190,4 +200,21 @@ CONST LANG_STRINGS gLangFr = {
   .EntryUki         = "Image noyau unifiée (UKI)",
   .InternalStorage  = "Stockage interne",
   .RemovableStorage = "Stockage amovible",
+
+  // USB storage
+  .UsbStorage           = "Stockage USB",
+  .UsbStorageTitle      = "Partage en USB",
+  .UsbStorageWaiting    = "Branchez un câble USB à un ordinateur.",
+  .UsbStorageConnected  = "Connecté. Éjectez-le sur l'ordinateur avant "
+                          "d'arrêter.",
+  .UsbStorageEjected    = "Éjecté. Vous pouvez arrêter sans risque.",
+  .UsbStorageHint       = "Windows ne sait pas lire les systèmes de fichiers "
+                          "Linux ou Android. Ne formatez pas le lecteur s'il "
+                          "le propose.",
+  .UsbStorageStop       = "Appuyez sur une touche pour arrêter",
+  .UsbStorageNotEjected = "L'ordinateur ne l'a pas éjecté. Appuyez à nouveau "
+                          "pour arrêter quand même.",
+  .UsbStorageStopped    = "Stockage USB arrêté",
+  .UsbStorageFailed     = "Le stockage USB n'a pas pu démarrer",
+  .UsbStorageChoose     = "Choisissez le lecteur que verra l'ordinateur.",
 };
